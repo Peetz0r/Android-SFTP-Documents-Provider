@@ -265,6 +265,38 @@ class SFTP @JvmOverloads constructor(
         }
     }
 
+    /** The first MAX bytes of FILE (fewer if it is shorter), read at once: for thumbnails, which sit near the start.
+     *  At most two read requests in flight, so no more than about MAX is fetched. */
+    @Synchronized
+    @Throws(IOException::class)
+    fun readHead(file: File, max: Int): ByteArray {
+        checkArguments(file)
+        try {
+            reconnectIfNeeded()
+            val ch = channel!!
+            val bulk = ch.bulkRequests
+            ch.setBulkRequests(2)
+            try {
+                ch.get(file.path).use { input ->
+                    val b = ByteArray(max)
+                    var n = 0
+                    while (n < max) {
+                        val r = input.read(b, n, max - n)
+                        if (r <= 0) break
+                        n += r
+                    }
+                    return b.copyOf(n)
+                }
+            } finally {
+                ch.setBulkRequests(bulk)
+            }
+        } catch (e: JSchException) {
+            throw getException(e)
+        } catch (e: SftpException) {
+            throw getException(e)
+        }
+    }
+
     @Synchronized
     @Throws(IOException::class)
     fun mkdirs(file: SftpFile) {
