@@ -139,6 +139,8 @@ class DirectoryCursor(val provider: SFTPProvider,
 	Document.FLAG_SUPPORTS_COPY or
 	Document.FLAG_SUPPORTS_MOVE or
 	Document.FLAG_SUPPORTS_RENAME
+        if(Thumbnails.supports(file.name))
+            flags = flags or Document.FLAG_SUPPORTS_THUMBNAIL
         return flags
     }
 

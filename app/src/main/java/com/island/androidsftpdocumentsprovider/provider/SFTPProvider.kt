@@ -1,6 +1,8 @@
 package com.island.androidsftpdocumentsprovider.provider
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
+import android.graphics.Point
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.database.MatrixCursor.RowBuilder
@@ -219,6 +221,35 @@ open class SFTPProvider : DocumentsProvider() {
             }
         } catch (e: Exception) {
             throw exception(e, "openDocument", documentId)
+        }
+    }
+
+    /** the camera's own thumbnail from the file's first 64 KB (see Thumbnails), not the whole file */
+    @Throws(FileNotFoundException::class)
+    override fun openDocumentThumbnail(
+        documentId: String,
+        sizeHint: Point,
+        signal: CancellationSignal?
+    ): AssetFileDescriptor {
+        cancelStrictMode()
+        Log.d(TAG, String.format("openDocumentThumbnail %s %s", documentId, sizeHint))
+        try {
+            val sftp = getSFTP(documentId)
+            val file = sftp.getFile(documentId)
+            val head = try {
+                sftp.readHead(file, Thumbnails.HEAD)
+            } catch (e: SocketException) {
+                remove(sftp)
+                throw e
+            }
+            val jpeg = Thumbnails.make(file.name, head)
+                ?: throw FileNotFoundException("no thumbnail in " + file.path)
+            // small enough for the pipe's buffer: written at once, no thread needed
+            val pipe = ParcelFileDescriptor.createPipe()
+            ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(jpeg) }
+            return AssetFileDescriptor(pipe[0], 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+        } catch (e: Exception) {
+            throw exception(e, "openDocumentThumbnail", documentId)
         }
     }
 
@@ -487,6 +518,8 @@ open class SFTPProvider : DocumentsProvider() {
                     DocumentsContract.Document.FLAG_SUPPORTS_COPY or
                     DocumentsContract.Document.FLAG_SUPPORTS_MOVE or
                     DocumentsContract.Document.FLAG_SUPPORTS_RENAME)
+            if (Thumbnails.supports(file.name))
+                flags = flags or DocumentsContract.Document.FLAG_SUPPORTS_THUMBNAIL
             row.add(DocumentsContract.Document.COLUMN_FLAGS, flags)
             val mimeType = sftp.getMimeType(file)
             row.add(DocumentsContract.Document.COLUMN_MIME_TYPE, mimeType)
