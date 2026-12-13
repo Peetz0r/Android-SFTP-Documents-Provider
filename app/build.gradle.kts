@@ -91,4 +91,6 @@ dependencies {
 
     implementation(libs.material)
     implementation(libs.androidx.constraintlayout)
+
+    testImplementation(libs.junit)
 }
