@@ -39,7 +39,9 @@ You should have received a copy of the GNU General Public License along with thi
 */
 
 open class SFTPProvider : DocumentsProvider() {
-    private val connections: MutableSet<SFTP> = HashSet()
+    /** the pool: shared by the binder threads Android calls a provider on (many at once for thumbnails), so
+     *  synchronized, and scanned under its lock */
+    private val connections: MutableSet<SFTP> = java.util.Collections.synchronizedSet(HashSet())
 
 
     private var dao: Dao? = null
@@ -242,10 +244,17 @@ open class SFTPProvider : DocumentsProvider() {
                 remove(sftp)
                 throw e
             } ?: throw FileNotFoundException("no thumbnail in " + file.path)
-            // small enough for the pipe's buffer: written at once, no thread needed
-            val pipe = ParcelFileDescriptor.createPipe()
-            ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(jpeg) }
-            return AssetFileDescriptor(pipe[0], 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+            // a file, not a pipe: writing into a pipe before its reader has it blocks once the thumbnail is bigger
+            // than the pipe (a few KB when this user has many pipes open, as a folder of thumbnails makes), and
+            // the binder thread with it. Opened, then its name gone: readable until the reader closes it.
+            val f = File.createTempFile("thumb", ".jpg", context!!.cacheDir)
+            try {
+                f.writeBytes(jpeg)
+                val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                return AssetFileDescriptor(fd, 0, jpeg.size.toLong())
+            } finally {
+                f.delete()
+            }
         } catch (e: Exception) {
             throw exception(e, "openDocumentThumbnail", documentId)
         }
@@ -455,29 +464,34 @@ open class SFTPProvider : DocumentsProvider() {
     @Throws(IOException::class)
     private fun getSFTP(documentId: String, needsFresh: Boolean): SFTP {
         SftpService.start(context!!)
-        var sftp: SFTP? = null
-        val toRemove: MutableSet<SFTP?> = HashSet()
-        for (connection in connections) {
-            if (SFTP.documentIdToAccount(connection.documentId)
-                == SFTP.documentIdToAccount(documentId)
-            ) {
-                if (!connection.isConnected) {
-                    Log.d(TAG, "Connection closed, cleaning")
-                    toRemove.add(connection)
-                    continue
+        synchronized(connections) {
+            var sftp: SFTP? = null
+            val toRemove: MutableSet<SFTP?> = HashSet()
+            for (connection in connections) {
+                if (SFTP.documentIdToAccount(connection.documentId)
+                    == SFTP.documentIdToAccount(documentId)
+                ) {
+                    if (!connection.isConnected) {
+                        Log.d(TAG, "Connection closed, cleaning")
+                        toRemove.add(connection)
+                        continue
+                    }
+                    sftp = connection
+                    if (needsFresh)  // remove connection from pool while used elsewhere
+                        connections.remove(sftp)
+                    break
                 }
-                sftp = connection
-                if (needsFresh)  // remove connection from pool while used elsewhere
-                    connections.remove(sftp)
-                break
+            }
+            connections.removeAll(toRemove)
+            if (sftp != null) return sftp
+            // a shared one is made under the lock (two threads would each make one); a fresh one outside it
+            if (!needsFresh) {
+                val s = createSftp(documentId)
+                connections.add(s)
+                return s
             }
         }
-        connections.removeAll(toRemove)
-        if (sftp == null) {
-            sftp = createSftp(documentId)
-            if (!needsFresh) connections.add(sftp)
-        }
-        return sftp
+        return createSftp(documentId)
     }
 
     @Throws(IOException::class)
