@@ -62,6 +62,10 @@ abstract class SSH(val context: Context,
             config["StrictHostKeyChecking"] = "ask"
         else
             config["StrictHostKeyChecking"] = "yes"
+        // chacha20-poly1305 first: on CPUs without AES instructions it is several times faster than AES-CTR with
+        // HMAC (and AES-GCM is slower still); JSch supports it (through BouncyCastle) but doesn't propose it
+        for(dir in listOf("cipher.s2c", "cipher.c2s"))
+            config[dir] = "chacha20-poly1305@openssh.com," + JSch.getConfig(dir)
 
         session.setConfig(config)
         if(userInfo != null)
