@@ -265,23 +265,23 @@ class SFTP @JvmOverloads constructor(
         }
     }
 
-    /** The first MAX bytes of FILE (fewer if it is shorter), read at once: for thumbnails, which sit near the start.
-     *  At most two read requests in flight, so no more than about MAX is fetched. */
+    /** LENGTH bytes of FILE from OFFSET (fewer at its end), read at once: for thumbnails, which need only parts of a
+     *  file. No more read requests in flight than the length needs (32 KB each), so little more than it is fetched. */
     @Synchronized
     @Throws(IOException::class)
-    fun readHead(file: File, max: Int): ByteArray {
+    fun readRange(file: File, offset: Long, length: Int): ByteArray {
         checkArguments(file)
         try {
             reconnectIfNeeded()
             val ch = channel!!
             val bulk = ch.bulkRequests
-            ch.setBulkRequests(2)
+            ch.setBulkRequests(maxOf(1, minOf(bulk, (length + 32767) / 32768)))
             try {
-                ch.get(file.path).use { input ->
-                    val b = ByteArray(max)
+                ch.get(file.path, null, offset).use { input ->
+                    val b = ByteArray(length)
                     var n = 0
-                    while (n < max) {
-                        val r = input.read(b, n, max - n)
+                    while (n < length) {
+                        val r = input.read(b, n, length - n)
                         if (r <= 0) break
                         n += r
                     }

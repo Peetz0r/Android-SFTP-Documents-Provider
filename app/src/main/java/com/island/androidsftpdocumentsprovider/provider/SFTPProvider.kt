@@ -224,7 +224,7 @@ open class SFTPProvider : DocumentsProvider() {
         }
     }
 
-    /** the camera's own thumbnail from the file's first 64 KB (see Thumbnails), not the whole file */
+    /** the camera's own thumbnail from as little of the file as it takes (see Thumbnails), not the whole file */
     @Throws(FileNotFoundException::class)
     override fun openDocumentThumbnail(
         documentId: String,
@@ -236,14 +236,12 @@ open class SFTPProvider : DocumentsProvider() {
         try {
             val sftp = getSFTP(documentId)
             val file = sftp.getFile(documentId)
-            val head = try {
-                sftp.readHead(file, Thumbnails.HEAD)
+            val jpeg = try {
+                Thumbnails.make(file.name, sftp.length(file)) { off, len -> sftp.readRange(file, off, len) }
             } catch (e: SocketException) {
                 remove(sftp)
                 throw e
-            }
-            val jpeg = Thumbnails.make(file.name, head)
-                ?: throw FileNotFoundException("no thumbnail in " + file.path)
+            } ?: throw FileNotFoundException("no thumbnail in " + file.path)
             // small enough for the pipe's buffer: written at once, no thread needed
             val pipe = ParcelFileDescriptor.createPipe()
             ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(jpeg) }
